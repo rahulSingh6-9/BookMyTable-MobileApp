@@ -68,8 +68,28 @@ yarn-error.log
 
 # Yarn
 .yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/sdks
-!.yarn/versions
+!/.yarn/patches
+!/.yarn/plugins
+!/.yarn/releases
+!/.yarn/sdks
+!/.yarn/versions
+
+# App secrets & local environment (never commit)
+android/bmt.properties
+android/key.properties
+android/app/google-services.json
+.env
+.env.*
+!.env.example
+# Local verification logs/artifacts (never commit)
+android-build*.log
+emulator*.log
+metro.log
+screenshot*.png
+*.apk
+*.aab
+docs/spikes/*.local.md
+
+*.jks
+*.keystore
+android/keystore.properties
