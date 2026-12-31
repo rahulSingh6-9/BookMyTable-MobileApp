@@ -1,0 +1,599 @@
+name: Android Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, publish, and register Android release
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    env:
+      # Optional repository variable; defaults to the production backend API.
+      BMT_BACKEND_API_URL: ${{ vars.BMT_BACKEND_API_URL || 'https://book-my-table-server-two.vercel.app/api' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate required repository secrets
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.MYAPP_UPLOAD_STORE_PASSWORD }}
+          MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.MYAPP_UPLOAD_KEY_ALIAS }}
+          MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.MYAPP_UPLOAD_KEY_PASSWORD }}
+          BMT_CI_API_KEY: ${{ secrets.BMT_CI_API_KEY }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 MYAPP_UPLOAD_STORE_PASSWORD MYAPP_UPLOAD_KEY_ALIAS MYAPP_UPLOAD_KEY_PASSWORD BMT_CI_API_KEY; do
+            if [ -z "$(printenv "$name" 2>/dev/null || true)" ]; then
+              echo "::error::Missing required repository secret: ${name}"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All required repository secrets are present."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.11.0"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "ndk;28.2.13676358" \
+            "platform-tools"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "::error::ANDROID_HOME/ANDROID_SDK_ROOT is not set."
+            exit 1
+          fi
+          test -d "${SDK_ROOT}/platforms/android-37.0"
+          test -x "${SDK_ROOT}/build-tools/37.0.0/apksigner"
+          test -x "${SDK_ROOT}/build-tools/37.0.0/aapt2"
+          test -d "${SDK_ROOT}/ndk/28.2.13676358"
+          echo "Android SDK packages installed."
+
+      - name: Install npm dependencies
+        shell: bash
+        run: npm ci
+
+      # Release metadata is the version source of truth:
+      # - Tag vMAJOR.MINOR.PATCH supplies versionName; the patch component is incremented.
+      # - Hidden release-body marker <!-- bmt-version-code: N --> supplies versionCode; N+1 is used.
+      # - Legacy v1.0.0 has no marker and bootstraps the sequence at versionCode 1.
+      # - A managed release already targeting the current commit is resumed, never republished.
+      - name: Calculate next release version
+        id: version
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const headSha = context.sha;
+            const LEGACY_TAG = "v1.0.0";
+            const LEGACY_VERSION_CODE = 1;
+            const MAX_ANDROID_VERSION_CODE = 2100000000;
+            const MARKER_PATTERN = /<!--\s*bmt-version-code:\s*([1-9]\d*)\s*-->/;
+
+            const parseTag = (tagName) => {
+              const match = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(tagName || "");
+              if (!match) return null;
+              return {
+                major: Number(match[1]),
+                minor: Number(match[2]),
+                patch: Number(match[3]),
+              };
+            };
+
+            const compareVersions = (a, b) =>
+              a.major - b.major || a.minor - b.minor || a.patch - b.patch;
+
+            const formatVersionName = (version) =>
+              `${version.major}.${version.minor}.${version.patch}`;
+
+            const formatTag = (version) => `v${formatVersionName(version)}`;
+
+            const readVersionCode = (release) => {
+              const body = release.body || "";
+              const match = MARKER_PATTERN.exec(body);
+              if (match) return Number(match[1]);
+              if (body.includes("<!-- bmt-version-code")) {
+                throw new Error(
+                  `Release ${release.tag_name || release.id} has malformed bmt-version-code metadata.`
+                );
+              }
+              return null;
+            };
+
+            const resolveTagCommit = async (tagName) => {
+              try {
+                const ref = await github.rest.git.getRef({
+                  owner,
+                  repo,
+                  ref: `tags/${tagName}`,
+                });
+                let object = ref.data.object;
+                let hops = 0;
+                while (object && object.type === "tag" && hops < 5) {
+                  const annotated = await github.rest.git.getTag({
+                    owner,
+                    repo,
+                    tag_sha: object.sha,
+                  });
+                  object = annotated.data.object;
+                  hops += 1;
+                }
+                return object && object.type === "commit" ? object.sha : null;
+              } catch (error) {
+                if (error.status === 404) return null;
+                throw error;
+              }
+            };
+
+            const [releases, tags] = await Promise.all([
+              github.paginate(github.rest.repos.listReleases, {
+                owner,
+                repo,
+                per_page: 100,
+              }),
+              github.paginate(github.rest.repos.listTags, {
+                owner,
+                repo,
+                per_page: 100,
+              }),
+            ]);
+
+            const tagNames = new Set();
+            const releaseTags = new Set();
+            let maxTagVersion = null;
+
+            const considerTag = (tagName) => {
+              const version = parseTag(tagName);
+              if (
+                version &&
+                (!maxTagVersion || compareVersions(version, maxTagVersion) > 0)
+              ) {
+                maxTagVersion = version;
+              }
+            };
+
+            for (const tag of tags) {
+              if (!tag.name) continue;
+              tagNames.add(tag.name);
+              considerTag(tag.name);
+            }
+
+            for (const release of releases) {
+              if (!release.tag_name) continue;
+              releaseTags.add(release.tag_name);
+              considerTag(release.tag_name);
+            }
+
+            const hasLegacyBaseline =
+              tagNames.has(LEGACY_TAG) || releaseTags.has(LEGACY_TAG);
+            if (!hasLegacyBaseline) {
+              throw new Error(
+                `Expected baseline tag or release ${LEGACY_TAG} to exist before computing the next release.`
+              );
+            }
+            if (!maxTagVersion) {
+              throw new Error("Unable to determine the latest semantic release tag.");
+            }
+
+            let maxVersionCode = LEGACY_VERSION_CODE;
+            const managedReleases = [];
+
+            for (const release of releases) {
+              const tagName = release.tag_name || "";
+              const versionCode = readVersionCode(release);
+
+              if (versionCode === null) {
+                if (tagName === LEGACY_TAG) continue;
+                if (tagName) {
+                  throw new Error(
+                    `Release ${tagName} is missing bmt-version-code metadata; cannot compute a safe next versionCode.`
+                  );
+                }
+                continue;
+              }
+
+              if (
+                !Number.isSafeInteger(versionCode) ||
+                versionCode < 1 ||
+                versionCode > MAX_ANDROID_VERSION_CODE
+              ) {
+                throw new Error(
+                  `Release ${tagName || release.id} has an invalid bmt-version-code value.`
+                );
+              }
+
+              if (versionCode > maxVersionCode) {
+                maxVersionCode = versionCode;
+              }
+
+              if (!release.draft && parseTag(tagName)) {
+                managedReleases.push({ release, versionCode });
+              }
+            }
+
+            const releasesForHead = [];
+            for (const item of managedReleases) {
+              const tagCommit = await resolveTagCommit(item.release.tag_name);
+              if (tagCommit === headSha) {
+                releasesForHead.push(item);
+              }
+            }
+
+            if (releasesForHead.length > 1) {
+              throw new Error(
+                `Multiple managed releases already target commit ${headSha}; refusing to continue.`
+              );
+            }
+
+            if (releasesForHead.length === 1) {
+              const { release, versionCode } = releasesForHead[0];
+              const tag = release.tag_name;
+              const parsedVersion = parseTag(tag);
+              if (!parsedVersion) {
+                throw new Error(`Existing release tag ${tag} is not a supported semantic version.`);
+              }
+              const versionName = formatVersionName(parsedVersion);
+              const apkAsset = `BookMyTable-${versionName}.apk`;
+              const checksumAsset = `${apkAsset}.sha256`;
+              const assetsByName = new Map(
+                (release.assets || []).map((asset) => [asset.name, asset])
+              );
+              const apkAssetInfo = assetsByName.get(apkAsset);
+              const checksumAssetInfo = assetsByName.get(checksumAsset);
+              if (
+                !apkAssetInfo ||
+                apkAssetInfo.size <= 0 ||
+                !checksumAssetInfo ||
+                checksumAssetInfo.size <= 0
+              ) {
+                throw new Error(
+                  `Existing release ${tag} is missing required assets (${apkAsset}, ${checksumAsset}); refusing to modify or overwrite it.`
+                );
+              }
+
+              core.setOutput("resume", "true");
+              core.setOutput("tag", tag);
+              core.setOutput("version_name", versionName);
+              core.setOutput("version_code", String(versionCode));
+              core.setOutput("apk_asset", apkAsset);
+              core.setOutput("checksum_asset", checksumAsset);
+              core.notice(
+                `Resuming existing release ${tag} (versionCode ${versionCode}) for commit ${headSha}.`
+              );
+              return;
+            }
+
+            const nextVersion = {
+              major: maxTagVersion.major,
+              minor: maxTagVersion.minor,
+              patch: maxTagVersion.patch + 1,
+            };
+            const versionName = formatVersionName(nextVersion);
+            const tag = formatTag(nextVersion);
+            const versionCode = maxVersionCode + 1;
+            if (versionCode > MAX_ANDROID_VERSION_CODE) {
+              throw new Error(`Next versionCode ${versionCode} exceeds the supported maximum.`);
+            }
+            if (tagNames.has(tag) || releaseTags.has(tag)) {
+              throw new Error(`Refusing to reuse existing tag or release ${tag}.`);
+            }
+
+            const apkAsset = `BookMyTable-${versionName}.apk`;
+            const checksumAsset = `${apkAsset}.sha256`;
+            core.setOutput("resume", "false");
+            core.setOutput("tag", tag);
+            core.setOutput("version_name", versionName);
+            core.setOutput("version_code", String(versionCode));
+            core.setOutput("apk_asset", apkAsset);
+            core.setOutput("checksum_asset", checksumAsset);
+            core.notice(
+              `Next release: ${tag} (${versionName}, versionCode ${versionCode}).`
+            );
+
+      - name: Restore release signing configuration
+        if: steps.version.outputs.resume != 'true'
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.MYAPP_UPLOAD_STORE_PASSWORD }}
+          MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.MYAPP_UPLOAD_KEY_ALIAS }}
+          MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.MYAPP_UPLOAD_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEYSTORE_PATH="android/bookmytable-release.jks"
+          PROPERTIES_PATH="android/keystore.properties"
+          rm -f "$KEYSTORE_PATH" "$PROPERTIES_PATH"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          test "$(head -c 4 "$KEYSTORE_PATH" | od -An -tx1 | tr -d ' \n')" = "feedfeed"
+          {
+            printf 'MYAPP_UPLOAD_STORE_FILE=bookmytable-release.jks\n'
+            printf 'MYAPP_UPLOAD_STORE_PASSWORD=%s\n' "$MYAPP_UPLOAD_STORE_PASSWORD"
+            printf 'MYAPP_UPLOAD_KEY_ALIAS=%s\n' "$MYAPP_UPLOAD_KEY_ALIAS"
+            printf 'MYAPP_UPLOAD_KEY_PASSWORD=%s\n' "$MYAPP_UPLOAD_KEY_PASSWORD"
+          } > "$PROPERTIES_PATH"
+          test -s "$PROPERTIES_PATH"
+          chmod 600 "$KEYSTORE_PATH" "$PROPERTIES_PATH"
+          echo "Release signing files restored."
+
+      - name: Build signed release APK
+        if: steps.version.outputs.resume != 'true'
+        working-directory: android
+        shell: bash
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=1 \
+            "-PBMT_VERSION_CODE=${VERSION_CODE}" \
+            "-PBMT_VERSION_NAME=${VERSION_NAME}"
+
+      - name: Verify APK signature and package metadata
+        if: steps.version.outputs.resume != 'true'
+        shell: bash
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          EXPECTED_CERT_SHA256: "417727c060403aad28efcbb9b4b9f871075c1b12d9dab74636162d7e79420ef7"
+        run: |
+          set -euo pipefail
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK_PATH"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          BUILD_TOOLS_DIR="${SDK_ROOT}/build-tools/37.0.0"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          AAPT2="${BUILD_TOOLS_DIR}/aapt2"
+          test -x "$APKSIGNER"
+          test -x "$AAPT2"
+
+          SIG_OUTPUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
+          printf '%s\n' "$SIG_OUTPUT"
+          grep -Fq "Verifies" <<< "$SIG_OUTPUT"
+          grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" <<< "$SIG_OUTPUT"
+          grep -Fq "Number of signers: 1" <<< "$SIG_OUTPUT"
+          grep -Eq "certificate SHA-256 digest: ${EXPECTED_CERT_SHA256}$" <<< "$SIG_OUTPUT"
+
+          BADGING="$("$AAPT2" dump badging "$APK_PATH")"
+          PACKAGE_LINE="$(grep -m1 '^package:' <<< "$BADGING")"
+          printf '%s\n' "$PACKAGE_LINE"
+          grep -Fq "name='com.bookmytable_app'" <<< "$PACKAGE_LINE"
+          grep -Fq "versionCode='${VERSION_CODE}'" <<< "$PACKAGE_LINE"
+          grep -Fq "versionName='${VERSION_NAME}'" <<< "$PACKAGE_LINE"
+          grep -Fxq "minSdkVersion:'24'" <<< "$BADGING"
+          grep -Fxq "targetSdkVersion:'37'" <<< "$BADGING"
+          echo "APK signature, signer certificate, package, and version metadata verified."
+
+      - name: Stage release assets and generate SHA-256 checksum
+        id: checksum
+        if: steps.version.outputs.resume != 'true'
+        shell: bash
+        env:
+          APK_ASSET: ${{ steps.version.outputs.apk_asset }}
+          CHECKSUM_ASSET: ${{ steps.version.outputs.checksum_asset }}
+        run: |
+          set -euo pipefail
+          RELEASE_DIR="android/build/ci-release"
+          SOURCE_APK="android/app/build/outputs/apk/release/app-release.apk"
+          mkdir -p "$RELEASE_DIR"
+          test -s "$SOURCE_APK"
+          cp "$SOURCE_APK" "${RELEASE_DIR}/${APK_ASSET}"
+          SHA256="$(sha256sum "${RELEASE_DIR}/${APK_ASSET}" | awk '{print $1}')"
+          if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Generated SHA-256 checksum is invalid."
+            exit 1
+          fi
+          printf '%s  %s\n' "$SHA256" "$APK_ASSET" > "${RELEASE_DIR}/${CHECKSUM_ASSET}"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "Staged ${APK_ASSET} with SHA-256 ${SHA256}."
+
+      - name: Create GitHub Release
+        id: release
+        if: steps.version.outputs.resume != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          APK_ASSET: ${{ steps.version.outputs.apk_asset }}
+          CHECKSUM_ASSET: ${{ steps.version.outputs.checksum_asset }}
+          SHA256: ${{ steps.checksum.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          RELEASE_DIR="android/build/ci-release"
+          cat > "${RELEASE_DIR}/release-notes.md" <<EOF
+          Android app update
+
+          - Version: ${VERSION_NAME} (${VERSION_CODE})
+          - APK: ${APK_ASSET}
+          - SHA-256: ${SHA256}
+
+          <!-- bmt-version-code: ${VERSION_CODE} -->
+          EOF
+
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag ${TAG} already exists; refusing to overwrite it."
+            exit 1
+          fi
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::Release ${TAG} already exists; refusing to overwrite it."
+            exit 1
+          fi
+
+          gh release create "${TAG}" \
+            "${RELEASE_DIR}/${APK_ASSET}" \
+            "${RELEASE_DIR}/${CHECKSUM_ASSET}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "BookMyTable Android ${TAG}" \
+            --notes-file "${RELEASE_DIR}/release-notes.md" \
+            --latest
+
+          ASSET_NAMES="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+          grep -Fxq "${APK_ASSET}" <<< "${ASSET_NAMES}"
+          grep -Fxq "${CHECKSUM_ASSET}" <<< "${ASSET_NAMES}"
+          echo "Published GitHub Release ${TAG} with ${APK_ASSET} and ${CHECKSUM_ASSET}."
+
+      - name: Resolve checksum from existing release
+        id: resume_checksum
+        if: steps.version.outputs.resume == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          CHECKSUM_ASSET: ${{ steps.version.outputs.checksum_asset }}
+        run: |
+          set -euo pipefail
+          RELEASE_DIR="android/build/ci-release"
+          mkdir -p "$RELEASE_DIR"
+          gh release download "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --pattern "${CHECKSUM_ASSET}" \
+            --dir "${RELEASE_DIR}"
+          CHECKSUM_FILE="${RELEASE_DIR}/${CHECKSUM_ASSET}"
+          test -s "$CHECKSUM_FILE"
+          SHA256="$(awk 'NR == 1 { print $1 }' "$CHECKSUM_FILE" | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Existing checksum asset for ${TAG} is invalid."
+            exit 1
+          fi
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "Reusing existing release ${TAG}; checksum asset verified."
+
+      - name: Register release with BookMyTable backend
+        shell: bash
+        env:
+          BMT_CI_API_KEY: ${{ secrets.BMT_CI_API_KEY }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          APK_ASSET: ${{ steps.version.outputs.apk_asset }}
+          SHA256: ${{ steps.checksum.outputs.sha256 || steps.resume_checksum.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          API_BASE="${BMT_BACKEND_API_URL%/}"
+          if [[ ! "$API_BASE" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::BMT_BACKEND_API_URL must be an https:// URL."
+            exit 1
+          fi
+          if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Release checksum is missing or invalid."
+            exit 1
+          fi
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${APK_ASSET}"
+
+          CURRENT_RESPONSE="$(mktemp)"
+          REGISTER_RESPONSE="$(mktemp)"
+          trap 'rm -f "${CURRENT_RESPONSE}" "${REGISTER_RESPONSE}"' EXIT
+
+          HTTP_STATUS="$(curl --silent --show-error --proto '=https' --tlsv1.2 \
+            --retry 3 --retry-delay 5 --retry-connrefused \
+            --header 'Accept: application/json' \
+            --header 'Cache-Control: no-cache' \
+            --output "${CURRENT_RESPONSE}" \
+            --write-out '%{http_code}' \
+            "${API_BASE}/app-updates/android?currentVersionCode=1")"
+          if [[ ! "$HTTP_STATUS" =~ ^[0-9]{3}$ ]] || [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
+            echo "::error::Backend update-check endpoint returned HTTP ${HTTP_STATUS}."
+            cat "${CURRENT_RESPONSE}" || true
+            exit 1
+          fi
+
+          LATEST_CODE="$(jq -r '.data.latestVersionCode // 0' "${CURRENT_RESPONSE}")"
+          if [[ ! "$LATEST_CODE" =~ ^[0-9]+$ ]]; then
+            echo "::error::Backend update-check response did not contain a numeric latestVersionCode."
+            exit 1
+          fi
+
+          if [ "$LATEST_CODE" -gt "$VERSION_CODE" ]; then
+            echo "Release ${TAG} (versionCode ${VERSION_CODE}) is superseded by backend versionCode ${LATEST_CODE}; skipping registration."
+            exit 0
+          fi
+
+          if [ "$LATEST_CODE" -eq "$VERSION_CODE" ]; then
+            LATEST_NAME="$(jq -r '.data.latestVersionName // ""' "${CURRENT_RESPONSE}")"
+            LATEST_URL="$(jq -r '.data.downloadUrl // ""' "${CURRENT_RESPONSE}")"
+            LATEST_SHA="$(jq -r '.data.checksum // ""' "${CURRENT_RESPONSE}" | tr '[:upper:]' '[:lower:]')"
+            if [ "$LATEST_NAME" = "$VERSION_NAME" ] && [ "$LATEST_URL" = "$DOWNLOAD_URL" ] && [ "$LATEST_SHA" = "$SHA256" ]; then
+              echo "Release ${TAG} (versionCode ${VERSION_CODE}) is already registered with the backend; nothing to do."
+              exit 0
+            fi
+            echo "::error::Backend already has versionCode ${VERSION_CODE} with different release metadata; refusing to overwrite."
+            exit 1
+          fi
+
+          PAYLOAD="$(jq -cn \
+            --arg versionName "$VERSION_NAME" \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg downloadUrl "$DOWNLOAD_URL" \
+            --arg checksum "$SHA256" \
+            '{platform: "android", versionName: $versionName, versionCode: $versionCode, downloadUrl: $downloadUrl, checksum: $checksum, releaseNotes: "Android app update", isMandatory: false, minSupportedVersionCode: 1}')"
+
+          HTTP_STATUS="$(curl --silent --show-error --proto '=https' --tlsv1.2 \
+            --request POST \
+            --header 'Content-Type: application/json' \
+            --header 'Accept: application/json' \
+            --header "X-CI-API-Key: ${BMT_CI_API_KEY}" \
+            --data "${PAYLOAD}" \
+            --output "${REGISTER_RESPONSE}" \
+            --write-out '%{http_code}' \
+            "${API_BASE}/admin/app-updates")"
+          if [[ ! "$HTTP_STATUS" =~ ^[0-9]{3}$ ]] || [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
+            echo "::error::Backend release registration failed with HTTP ${HTTP_STATUS}. Ensure the production backend supporting BMT_CI_API_KEY is deployed and the Vercel Production environment variable is set."
+            cat "${REGISTER_RESPONSE}" || true
+            exit 1
+          fi
+          echo "Backend accepted release registration with HTTP ${HTTP_STATUS}."
+
+      - name: Remove temporary signing files
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f android/keystore.properties android/bookmytable-release.jks
+          rm -rf android/build/ci-release
+          echo "Temporary signing files and staged release assets removed."

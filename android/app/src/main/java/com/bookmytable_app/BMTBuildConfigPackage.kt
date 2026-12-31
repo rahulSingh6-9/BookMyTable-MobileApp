@@ -10,6 +10,7 @@ class BMTBuildConfigPackage : ReactPackage {
         listOf(
             BMTBuildConfigModule(reactContext),
             BMTAppUpdaterModule(reactContext),
+            BMTSpeechRecognitionModule(reactContext),
         )
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =

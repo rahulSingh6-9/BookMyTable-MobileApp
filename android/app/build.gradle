@@ -105,38 +105,36 @@ android {
         applicationId "com.bookmytable_app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode((project.findProperty("BMT_VERSION_CODE") ?: 1).toString().trim().toInteger())
+        versionName((project.findProperty("BMT_VERSION_NAME") ?: "1.0").toString().trim())
     }
     signingConfigs {
-    debug {
-        storeFile file('debug.keystore')
-        storePassword 'android'
-        keyAlias 'androiddebugkey'
-        keyPassword 'android'
-    }
-
-    release {
-        storeFile rootProject.file(keystoreProperties['MYAPP_UPLOAD_STORE_FILE'])
-        storePassword keystoreProperties['MYAPP_UPLOAD_STORE_PASSWORD']
-        keyAlias keystoreProperties['MYAPP_UPLOAD_KEY_ALIAS']
-        keyPassword keystoreProperties['MYAPP_UPLOAD_KEY_PASSWORD']
-    }
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+        release {
+            storeType "jks"
+            storeFile rootProject.file(keystoreProperties['MYAPP_UPLOAD_STORE_FILE'])
+            storePassword keystoreProperties['MYAPP_UPLOAD_STORE_PASSWORD']
+            keyAlias keystoreProperties['MYAPP_UPLOAD_KEY_ALIAS']
+            keyPassword keystoreProperties['MYAPP_UPLOAD_KEY_PASSWORD']
+        }
     }
     buildFeatures {
         buildConfig true
     }
     buildTypes {
         debug {
-            signingConfig signingConfigs.release
+            signingConfig signingConfigs.debug
             buildConfigField "String", "BMT_API_URL", bmtQuote(bmtDebugApiUrl)
             buildConfigField "String", "BMT_SOCKET_URL", bmtQuote(bmtDebugSocketUrl)
             buildConfigField "String", "BMT_ENVIRONMENT", bmtQuote(bmtDebugEnvironment)
         }
         release {
-            // D6 deferred: production signing keystore is not configured yet.
-            // This debug signing config must be replaced before any distribution.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             buildConfigField "String", "BMT_API_URL", bmtQuote(bmtReleaseApiUrl)

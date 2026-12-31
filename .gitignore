@@ -78,6 +78,7 @@ yarn-error.log
 android/bmt.properties
 android/key.properties
 android/app/google-services.json
+android/build/ci-secrets/
 .env
 .env.*
 !.env.example
@@ -86,6 +87,8 @@ android-build*.log
 emulator*.log
 metro.log
 screenshot*.png
+hs_err_pid*.log
+replay_pid*.log
 *.apk
 *.aab
 docs/spikes/*.local.md
@@ -93,3 +96,4 @@ docs/spikes/*.local.md
 *.jks
 *.keystore
 android/keystore.properties
+keystore.properties

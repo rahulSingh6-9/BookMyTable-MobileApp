@@ -139,9 +139,19 @@ function normalizeChatResponse(raw: unknown): AiChatResponse {
   return {
     message: data.message,
     conversation_id: isValidConversationId(data.conversation_id) ? data.conversation_id : null,
+    response_type: typeof data.response_type === 'string' ? data.response_type : undefined,
     recommendations: Array.isArray(data.recommendations)
       ? (data.recommendations.filter(r => r && typeof r === 'object') as AiRecommendation[])
       : [],
+    menu_items: Array.isArray(data.menu_items)
+      ? data.menu_items.filter(m => m && typeof m === 'object')
+      : [],
+    tables: Array.isArray(data.tables)
+      ? data.tables.filter(t => t && typeof t === 'object')
+      : [],
+    timings: data.timings && typeof data.timings === 'object' ? data.timings : null,
+    availability:
+      data.availability && typeof data.availability === 'object' ? data.availability : null,
     follow_up_question:
       typeof data.follow_up_question === 'string' ? data.follow_up_question : null,
     follow_up_suggestions: Array.isArray(data.follow_up_suggestions)
@@ -167,6 +177,38 @@ export async function sendAiChatMessage(params: {
     signal: params.signal,
   });
   return normalizeChatResponse(response?.data?.data);
+}
+
+/**
+ * GET /api/ai/conversations — list the authenticated user's saved conversations.
+ */
+export async function listAiConversations(limit = 20): Promise<
+  Array<{
+    conversation_id: string;
+    title: string;
+    preview?: string;
+    message_count?: number;
+    updated_at?: string;
+  }>
+> {
+  const response = await apiClient.get<{
+    success?: boolean;
+    data?: {
+      conversations?: Array<{
+        conversation_id: string;
+        title: string;
+        preview?: string;
+        message_count?: number;
+        updated_at?: string;
+      }>;
+    };
+  }>('/ai/conversations', {
+    params: { limit },
+    timeout: AI_CONVERSATION_TIMEOUT_MS,
+  });
+  return Array.isArray(response?.data?.data?.conversations)
+    ? response.data.data.conversations
+    : [];
 }
 
 /**

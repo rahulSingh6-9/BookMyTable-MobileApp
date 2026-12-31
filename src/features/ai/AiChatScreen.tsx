@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,7 +13,19 @@ import {
 } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { RotateCcw, Send, Sparkles, Square, WifiOff } from 'lucide-react-native';
+import {
+  History,
+  Mic,
+  MicOff,
+  RotateCcw,
+  Send,
+  Settings,
+  Sparkles,
+  Square,
+  Trash2,
+  WifiOff,
+  X,
+} from 'lucide-react-native';
 import { useNetworkStatus } from '@/hooks/useNetworkStatus';
 import { useAuthStore } from '@/stores/authStore';
 import { useAuthFlowStore } from '@/stores/authFlowStore';
@@ -26,11 +40,15 @@ import { Button } from '@/components/ui/Button';
 import { FormErrorBanner } from '@/components/ui/FormErrorBanner';
 import {
   AiChatError,
+  deleteAiConversation,
+  getAiConversation,
   getAiErrorMessage,
+  listAiConversations,
   sendAiChatMessage,
   sendAiChatMessageStream,
 } from './ai.api';
 import { useAiChatStore } from './aiChatStore';
+import { useVoiceInput, VOICE_LANGUAGE_OPTIONS } from './useVoiceInput';
 import { ChatMessageBubble } from './components/ChatMessageBubble';
 import {
   AI_ERROR_MESSAGES,
@@ -78,10 +96,140 @@ export function AiChatScreen({ navigation }: Props) {
   const resetChat = useAiChatStore(state => state.resetChat);
 
   const [inputText, setInputText] = useState('');
+  const [historyVisible, setHistoryVisible] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyItems, setHistoryItems] = useState<
+    Array<{
+      conversation_id: string;
+      title: string;
+      preview?: string;
+      message_count?: number;
+      updated_at?: string;
+    }>
+  >([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
   const listRef = useRef<FlatList<ChatMessageItem>>(null);
   const abortRef = useRef<AbortController | null>(null);
   const sendingGuardRef = useRef(false);
   const mountedRef = useRef(true);
+  const voiceBaseTextRef = useRef('');
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  const voice = useVoiceInput({
+    onTranscript: (transcript, isFinal) => {
+      const base = voiceBaseTextRef.current.trim();
+      const combined = base ? `${base} ${transcript}` : transcript;
+      setInputText(combined.slice(0, AI_MAX_MESSAGE_LENGTH));
+      if (isFinal) {
+        voiceBaseTextRef.current = '';
+      }
+    },
+  });
+
+  // Subtle pulsing scale animation while listening / transcribing
+  useEffect(() => {
+    if (!voice.isListening) {
+      pulseAnim.setValue(1);
+      return undefined;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1.18,
+          duration: 600,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 600,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [voice.isListening, pulseAnim]);
+
+  const handleToggleVoice = useCallback(() => {
+    if (voice.isListening) {
+      void voice.stopListening();
+    } else {
+      voiceBaseTextRef.current = inputText;
+      void voice.startListening();
+    }
+  }, [voice, inputText]);
+
+  const openHistory = useCallback(async () => {
+    setHistoryVisible(true);
+    setHistoryError(null);
+    setHistoryLoading(true);
+    try {
+      const items = await listAiConversations(25);
+      if (mountedRef.current) {
+        setHistoryItems(items);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setHistoryError(getAiErrorMessage(err));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setHistoryLoading(false);
+      }
+    }
+  }, []);
+
+  const loadConversation = useCallback(
+    async (convId: string) => {
+      handleStop();
+      void voice.cancelListening();
+      setHistoryLoading(true);
+      setHistoryError(null);
+      try {
+        const detail = await getAiConversation(convId);
+        resetChat();
+        setConversationId(convId);
+        detail.messages.forEach(msg => {
+          addMessage({
+            id: msg.id || makeId(msg.role),
+            role: msg.role,
+            content: String(msg.content ?? msg.message ?? ''),
+            createdAt: msg.at || msg.created_at || new Date().toISOString(),
+            recommendations: msg.recommendations,
+            menuItems: msg.menu_items,
+            tables: msg.tables,
+            timings: msg.timings,
+            availability: msg.availability,
+            responseType: msg.response_type,
+            followUpQuestion: msg.follow_up_question,
+            followUpSuggestions: msg.follow_up_suggestions,
+          });
+        });
+        setHistoryVisible(false);
+      } catch (err) {
+        setHistoryError(getAiErrorMessage(err));
+      } finally {
+        setHistoryLoading(false);
+      }
+    },
+    [addMessage, resetChat, setConversationId, voice],
+  );
+
+  const removeConversation = useCallback(
+    async (convId: string) => {
+      try {
+        await deleteAiConversation(convId);
+        setHistoryItems(prev => prev.filter(item => item.conversation_id !== convId));
+        if (conversationId === convId) {
+          resetChat();
+        }
+      } catch (err) {
+        setHistoryError(getAiErrorMessage(err));
+      }
+    },
+    [conversationId, resetChat],
+  );
 
   const signedIn = authStatus === 'signedIn' && Boolean(userId);
 
@@ -242,7 +390,12 @@ export function AiChatScreen({ navigation }: Props) {
         }
         updateMessage(assistantMsgId, {
           content: result.message,
+          responseType: result.response_type,
           recommendations: result.recommendations,
+          menuItems: result.menu_items ?? [],
+          tables: result.tables ?? [],
+          timings: result.timings ?? null,
+          availability: result.availability ?? null,
           followUpQuestion: result.follow_up_question ?? null,
           followUpSuggestions: result.follow_up_suggestions,
           degraded: Boolean(result.degraded),
@@ -317,21 +470,42 @@ export function AiChatScreen({ navigation }: Props) {
 
   const header = (
     <ScreenHeader
-      title="AI Dining Assistant"
+      title="BookMyTable AI"
       subtitle={city ? `Helping around ${city}` : 'Discover & book restaurants'}
-      onBack={() => navigation.goBack()}
+      onBack={() => {
+        void voice.cancelListening();
+        navigation.goBack();
+      }}
       right={
-        messages.length > 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Start a new chat"
-            onPress={handleNewChat}
-            hitSlop={8}
-            style={styles.newChatBtn}
-            testID="ai-new-chat">
-            <RotateCcw size={18} color={colors.foreground} strokeWidth={2} />
-          </Pressable>
-        ) : undefined
+        <View style={styles.headerActions}>
+          {signedIn ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Conversation history"
+              onPress={() => {
+                void openHistory();
+              }}
+              hitSlop={8}
+              style={styles.newChatBtn}
+              testID="ai-history-button">
+              <History size={18} color={colors.foreground} strokeWidth={2} />
+            </Pressable>
+          ) : null}
+          {messages.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Start a new chat"
+              onPress={() => {
+                void voice.cancelListening();
+                handleNewChat();
+              }}
+              hitSlop={8}
+              style={styles.newChatBtn}
+              testID="ai-new-chat">
+              <RotateCcw size={18} color={colors.foreground} strokeWidth={2} />
+            </Pressable>
+          ) : null}
+        </View>
       }
     />
   );
@@ -466,6 +640,112 @@ export function AiChatScreen({ navigation }: Props) {
           </View>
         ) : null}
 
+        {/* Voice error banner with Retry / Open Settings */}
+        {voice.voiceError ? (
+          <View
+            style={[
+              styles.voiceErrorBanner,
+              { backgroundColor: colors.destructiveBg, borderColor: colors.destructive },
+            ]}
+            testID="ai-voice-error">
+            <MicOff size={14} color={colors.destructiveText} strokeWidth={2.2} />
+            <AppText variant="caption" color={colors.destructiveText} style={styles.flex}>
+              {voice.voiceError}
+            </AppText>
+            {voice.permissionBlocked ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={voice.openSettings}
+                style={[styles.voiceActionChip, { backgroundColor: colors.card }]}>
+                <Settings size={12} color={colors.primary} />
+                <AppText variant="caption" color={colors.primary}>
+                  Settings
+                </AppText>
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  voiceBaseTextRef.current = inputText;
+                  void voice.startListening();
+                }}
+                style={[styles.voiceActionChip, { backgroundColor: colors.card }]}>
+                <AppText variant="caption" color={colors.primary}>
+                  Retry
+                </AppText>
+              </Pressable>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss voice error"
+              onPress={voice.clearError}
+              hitSlop={8}>
+              <X size={14} color={colors.destructiveText} />
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* Active voice listening / transcribing bar */}
+        {voice.isListening || voice.voiceState === 'requesting_permission' ? (
+          <View
+            style={[
+              styles.voiceStatusBar,
+              { backgroundColor: colors.primaryTint, borderTopColor: colors.border },
+            ]}
+            testID="ai-voice-listening-bar">
+            <Animated.View
+              style={[
+                styles.voicePulseDot,
+                { backgroundColor: colors.primary, transform: [{ scale: pulseAnim }] },
+              ]}
+            />
+            <AppText variant="caption" color={colors.primary} style={styles.flex} numberOfLines={1}>
+              {voice.voiceState === 'requesting_permission'
+                ? 'Requesting microphone permission…'
+                : voice.partialTranscript
+                  ? voice.partialTranscript
+                  : 'Listening… speak now'}
+            </AppText>
+            <View style={styles.langRow}>
+              {VOICE_LANGUAGE_OPTIONS.map(opt => {
+                const active = voice.language === opt.code;
+                return (
+                  <Pressable
+                    key={opt.code}
+                    accessibilityRole="button"
+                    onPress={() => voice.setLanguage(opt.code)}
+                    style={[
+                      styles.langChip,
+                      {
+                        backgroundColor: active ? colors.primary : colors.card,
+                        borderColor: active ? colors.primary : colors.border,
+                      },
+                    ]}>
+                    <AppText
+                      variant="caption"
+                      color={active ? colors.primaryForeground : colors.foreground}
+                      style={styles.langChipText}>
+                      {opt.label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel voice input"
+              onPress={() => {
+                void voice.cancelListening();
+                setInputText(voiceBaseTextRef.current);
+                voiceBaseTextRef.current = '';
+              }}
+              hitSlop={8}
+              testID="ai-voice-cancel">
+              <X size={16} color={colors.foreground} />
+            </Pressable>
+          </View>
+        ) : null}
+
         <View
           style={[
             styles.inputBar,
@@ -495,6 +775,25 @@ export function AiChatScreen({ navigation }: Props) {
             ]}
             accessibilityLabel="Message BookMyTable AI assistant"
           />
+          <Pressable
+            testID="ai-mic-button"
+            accessibilityRole="button"
+            accessibilityLabel={voice.isListening ? 'Stop voice input' : 'Start voice input'}
+            disabled={isSending}
+            onPress={handleToggleVoice}
+            style={[
+              styles.micBtn,
+              {
+                backgroundColor: voice.isListening ? colors.primary : colors.muted,
+                borderColor: voice.isListening ? colors.primary : colors.border,
+              },
+            ]}>
+            {voice.isListening ? (
+              <Square size={15} color={colors.primaryForeground} fill={colors.primaryForeground} strokeWidth={0} />
+            ) : (
+              <Mic size={18} color={colors.foreground} strokeWidth={2.1} />
+            )}
+          </Pressable>
           {isSending ? (
             <Pressable
               testID="ai-stop-button"
@@ -511,6 +810,9 @@ export function AiChatScreen({ navigation }: Props) {
               accessibilityLabel="Send message"
               disabled={!inputText.trim() || !isConnected}
               onPress={() => {
+                if (voice.isListening) {
+                  void voice.stopListening();
+                }
                 void sendPrompt(inputText);
               }}
               style={[
@@ -529,6 +831,97 @@ export function AiChatScreen({ navigation }: Props) {
           )}
         </View>
       </KeyboardAvoidingView>
+
+      {/* Conversation History Modal */}
+      <Modal
+        visible={historyVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setHistoryVisible(false)}>
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}>
+          <View
+            style={[
+              styles.historySheet,
+              {
+                backgroundColor: colors.background,
+                paddingBottom: Math.max(insets.bottom, spacing[4]),
+              },
+            ]}>
+            <View style={[styles.historyHeader, { borderBottomColor: colors.border }]}>
+              <AppText variant="h3">Conversation History</AppText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close history"
+                onPress={() => setHistoryVisible(false)}
+                hitSlop={8}>
+                <X size={20} color={colors.foreground} />
+              </Pressable>
+            </View>
+            {historyError ? (
+              <View style={styles.historyErrorWrap}>
+                <FormErrorBanner message={historyError} />
+              </View>
+            ) : null}
+            {historyLoading ? (
+              <View style={styles.historyCenter}>
+                <ActivityIndicator color={colors.primary} />
+              </View>
+            ) : historyItems.length === 0 ? (
+              <View style={styles.historyCenter}>
+                <AppText variant="body" color={colors.mutedForeground} align="center">
+                  No saved conversations yet.
+                </AppText>
+              </View>
+            ) : (
+              <FlatList
+                data={historyItems}
+                keyExtractor={item => item.conversation_id}
+                contentContainerStyle={styles.historyList}
+                renderItem={({ item }) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      void loadConversation(item.conversation_id);
+                    }}
+                    style={[
+                      styles.historyItem,
+                      {
+                        backgroundColor:
+                          item.conversation_id === conversationId
+                            ? colors.primaryTint
+                            : colors.card,
+                        borderColor: colors.border,
+                      },
+                    ]}>
+                    <View style={styles.flex}>
+                      <AppText variant="label" numberOfLines={1}>
+                        {item.title || 'Conversation'}
+                      </AppText>
+                      {item.preview ? (
+                        <AppText
+                          variant="caption"
+                          color={colors.mutedForeground}
+                          numberOfLines={1}>
+                          {item.preview}
+                        </AppText>
+                      ) : null}
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Delete ${item.title || 'conversation'}`}
+                      onPress={() => {
+                        void removeConversation(item.conversation_id);
+                      }}
+                      hitSlop={8}>
+                      <Trash2 size={16} color={colors.mutedForeground} />
+                    </Pressable>
+                  </Pressable>
+                )}
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
     </Screen>
   );
 }
@@ -631,5 +1024,105 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[1],
+  },
+  micBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceStatusBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    paddingHorizontal: spacing[4],
+    paddingVertical: spacing[2],
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  voicePulseDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  voiceErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    marginHorizontal: spacing[4],
+    marginBottom: spacing[2],
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[2],
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  voiceActionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing[2],
+    paddingVertical: 4,
+    borderRadius: radius.full,
+  },
+  langRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  langChip: {
+    borderRadius: radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  langChipText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  historySheet: {
+    maxHeight: '72%',
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    overflow: 'hidden',
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing[4],
+    paddingVertical: spacing[3] + 2,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  historyErrorWrap: {
+    paddingHorizontal: spacing[4],
+    paddingTop: spacing[2],
+  },
+  historyCenter: {
+    paddingVertical: spacing[10],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  historyList: {
+    padding: spacing[4],
+    gap: spacing[2],
+  },
+  historyItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[3],
+    paddingHorizontal: spacing[3] + 2,
+    paddingVertical: spacing[3],
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
   },
 });

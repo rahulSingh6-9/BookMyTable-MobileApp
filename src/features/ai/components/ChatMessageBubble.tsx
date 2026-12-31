@@ -5,6 +5,10 @@ import { radius, spacing, useTheme } from '@/theme';
 import { AppText } from '@/components/ui/AppText';
 import type { ChatMessageItem } from '../types';
 import { AiRecommendationCard } from './AiRecommendationCard';
+import { AiMenuItemCard } from './AiMenuItemCard';
+import { AiTableCard } from './AiTableCard';
+import { AiTimingsCard } from './AiTimingsCard';
+import { AiAvailabilityCard } from './AiAvailabilityCard';
 
 export interface ChatMessageBubbleProps {
   message: ChatMessageItem;
@@ -86,7 +90,23 @@ export function ChatMessageBubble({
     );
   }
 
+  const responseType = message.responseType;
   const recommendations = Array.isArray(message.recommendations) ? message.recommendations : [];
+  const menuItems = Array.isArray(message.menuItems) ? message.menuItems : [];
+  const tables = Array.isArray(message.tables) ? message.tables : [];
+  const timings = message.timings ?? null;
+  const availability = message.availability ?? null;
+
+  const showRestaurants =
+    responseType === 'restaurant' ||
+    (!responseType && recommendations.length > 0 && menuItems.length === 0 && tables.length === 0 && !timings);
+  const showMenu = responseType === 'menu' || (!responseType && menuItems.length > 0);
+  const showTables =
+    responseType === 'table' ||
+    responseType === 'availability' ||
+    (!responseType && tables.length > 0);
+  const showTimings = responseType === 'timings' || (!responseType && Boolean(timings));
+  const showAvailability = responseType === 'availability' && Boolean(availability);
   const suggestions =
     isLatest && !disabled && Array.isArray(message.followUpSuggestions)
       ? message.followUpSuggestions.filter(s => typeof s === 'string' && s.trim()).slice(0, 4)
@@ -126,7 +146,7 @@ export function ChatMessageBubble({
           </View>
         ) : null}
 
-        {recommendations.length > 0 ? (
+        {showRestaurants && recommendations.length > 0 ? (
           <View style={styles.recsWrap} testID="ai-recommendations">
             {recommendations.map((rec, index) => (
               <AiRecommendationCard
@@ -134,6 +154,36 @@ export function ChatMessageBubble({
                 recommendation={rec}
                 onViewDetails={onViewRestaurant}
                 onBookTable={onBookRestaurant}
+              />
+            ))}
+          </View>
+        ) : null}
+
+        {showMenu && menuItems.length > 0 ? (
+          <View style={styles.recsWrap} testID="ai-menu-items">
+            {menuItems.map((item, index) => (
+              <AiMenuItemCard
+                key={`${item.item_id || item.name}-${index}`}
+                item={item}
+              />
+            ))}
+          </View>
+        ) : null}
+
+        {showAvailability && availability ? (
+          <AiAvailabilityCard availability={availability} onBookTable={onBookRestaurant} />
+        ) : null}
+
+        {showTimings && timings ? (
+          <AiTimingsCard timings={timings} />
+        ) : null}
+
+        {showTables && tables.length > 0 ? (
+          <View style={styles.recsWrap} testID="ai-tables">
+            {tables.map((table, index) => (
+              <AiTableCard
+                key={`${table.table_id || table.name}-${index}`}
+                table={table}
               />
             ))}
           </View>

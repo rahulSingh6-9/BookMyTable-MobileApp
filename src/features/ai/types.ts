@@ -55,10 +55,101 @@ export interface AiRecommendation {
   reservation_enabled?: boolean;
 }
 
+export interface AiMenuItem {
+  item_id?: string | null;
+  name: string;
+  image?: string | null;
+  category?: string | null;
+  description?: string | null;
+  price?: number | null;
+  discounted_price?: number | null;
+  currency?: string;
+  food_type?: string | null;
+  is_available?: boolean;
+  is_recommended?: boolean;
+  is_chef_special?: boolean;
+  tags?: string[];
+  restaurant_id?: string | null;
+  restaurant_name?: string | null;
+  restaurant_slug?: string | null;
+}
+
+export interface AiTableItem {
+  table_id?: string | null;
+  name: string;
+  display_name?: string | null;
+  type?: string | null;
+  capacity?: number | null;
+  min_capacity?: number | null;
+  max_capacity?: number | null;
+  price?: number | null;
+  price_source?: string;
+  minimum_spend?: number | null;
+  requires_deposit?: boolean;
+  currency?: string;
+  floor_label?: string | null;
+  section_label?: string | null;
+  features?: string[];
+  is_available?: boolean;
+  available_slots?: string[];
+  restaurant_id?: string | null;
+  restaurant_name?: string | null;
+  restaurant_slug?: string | null;
+}
+
+export type AiResponseType =
+  | 'restaurant'
+  | 'menu'
+  | 'table'
+  | 'timings'
+  | 'availability'
+  | 'text';
+
+export interface AiTimingsDay {
+  day: string;
+  label: string;
+  open_minutes?: number | null;
+  close_minutes?: number | null;
+  open_time?: string | null;
+  close_time?: string | null;
+  is_closed?: boolean;
+}
+
+export interface AiTimingsPayload {
+  restaurant_id?: string | null;
+  restaurant_name: string;
+  restaurant_slug?: string | null;
+  timezone?: string;
+  is_open_now?: boolean | null;
+  current_day?: string | null;
+  today_summary?: string | null;
+  days?: AiTimingsDay[];
+}
+
+export interface AiAvailabilityPayload {
+  supported?: boolean;
+  checked?: boolean;
+  date?: string;
+  guests?: number;
+  available?: boolean;
+  slot_count?: number;
+  matched_slots?: string[];
+  preferred_time?: string | null;
+  restaurant_id?: string | null;
+  restaurant_name?: string | null;
+  restaurant_slug?: string | null;
+  booking_url?: string | null;
+}
+
 export interface AiChatResponse {
   message: string;
   conversation_id: string | null;
+  response_type?: AiResponseType;
   recommendations: AiRecommendation[];
+  menu_items?: AiMenuItem[];
+  tables?: AiTableItem[];
+  timings?: AiTimingsPayload | null;
+  availability?: AiAvailabilityPayload | null;
   follow_up_question?: string | null;
   follow_up_suggestions: string[];
   degraded?: boolean;
@@ -93,6 +184,11 @@ export interface ChatMessageItem {
   content: string;
   createdAt: string;
   recommendations?: AiRecommendation[];
+  responseType?: AiResponseType;
+  menuItems?: AiMenuItem[];
+  tables?: AiTableItem[];
+  timings?: AiTimingsPayload | null;
+  availability?: AiAvailabilityPayload | null;
   followUpQuestion?: string | null;
   followUpSuggestions?: string[];
   degraded?: boolean;
@@ -104,11 +200,18 @@ export interface ChatMessageItem {
 export interface AiConversationPayload {
   conversation_id: string;
   messages: Array<{
+    id?: string;
     role: 'user' | 'assistant';
     content?: string;
     message?: string;
+    at?: string;
     created_at?: string;
+    response_type?: AiResponseType;
     recommendations?: AiRecommendation[];
+    menu_items?: AiMenuItem[];
+    tables?: AiTableItem[];
+    timings?: AiTimingsPayload | null;
+    availability?: AiAvailabilityPayload | null;
     follow_up_question?: string | null;
     follow_up_suggestions?: string[];
   }>;

@@ -356,6 +356,35 @@ export function HomeScreen({ navigation }: Props) {
         visible={locationSheetVisible}
         onClose={() => setLocationSheetVisible(false)}
       />
+
+      {/* Persistent floating Ask AI button — stays fixed above the tab bar while scrolling */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Ask AI dining assistant"
+        onPress={() => navigation.navigate('AiChat')}
+        testID="home-floating-ask-ai"
+        style={({ pressed }) => [
+          styles.floatingAiBtn,
+          shadows.elevated,
+          {
+            backgroundColor: colors.primary,
+            borderColor: 'rgba(251, 250, 249, 0.25)',
+            transform: [{ scale: pressed ? 0.96 : 1 }],
+          },
+        ]}>
+        <View style={styles.floatingAiIconWrap}>
+          <Sparkles size={18} color={colors.primaryForeground} strokeWidth={2.3} />
+          <View
+            style={[
+              styles.floatingAiDot,
+              { backgroundColor: colors.accent, borderColor: colors.primary },
+            ]}
+          />
+        </View>
+        <AppText variant="label" color={colors.primaryForeground} style={styles.floatingAiLabel}>
+          Ask AI
+        </AppText>
+      </Pressable>
     </Screen>
   );
 }
@@ -369,7 +398,43 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: spacing[10],
+    paddingBottom: spacing[10] + 68,
+  },
+  floatingAiBtn: {
+    position: 'absolute',
+    right: layout.screenPadding,
+    bottom: spacing[4],
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    paddingVertical: spacing[3],
+    paddingLeft: spacing[3] + 2,
+    paddingRight: spacing[4],
+    borderRadius: radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    elevation: 8,
+    zIndex: 20,
+  },
+  floatingAiIconWrap: {
+    position: 'relative',
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  floatingAiDot: {
+    position: 'absolute',
+    right: -3,
+    top: -3,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
+  },
+  floatingAiLabel: {
+    fontWeight: '700',
+    fontSize: 14,
+    letterSpacing: 0.2,
   },
   topBar: {
     flexDirection: 'row',

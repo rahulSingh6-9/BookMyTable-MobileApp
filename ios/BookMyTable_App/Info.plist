@@ -36,6 +36,10 @@
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string></string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>BookMyTable uses your microphone so you can speak restaurant searches and booking requests in the AI Assistant.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>BookMyTable uses speech recognition to turn your voice into text inside the AI Assistant composer.</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
