@@ -1,9 +1,10 @@
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { AlertCircle, CornerDownRight, RotateCcw, Sparkles } from 'lucide-react-native';
+import { AlertCircle, CornerDownRight, RotateCcw } from 'lucide-react-native';
 import { radius, spacing, useTheme } from '@/theme';
 import { AppText } from '@/components/ui/AppText';
 import type { ChatMessageItem } from '../types';
+import { AiAssistantLogo } from './AiAssistantLogo';
 import { AiRecommendationCard } from './AiRecommendationCard';
 import { AiMenuItemCard } from './AiMenuItemCard';
 import { AiTableCard } from './AiTableCard';
@@ -114,9 +115,7 @@ export function ChatMessageBubble({
 
   return (
     <View style={styles.assistantRow} testID="ai-assistant-message">
-      <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
-        <Sparkles size={14} color={colors.primaryForeground} strokeWidth={2.2} />
-      </View>
+      <AiAssistantLogo size="xs" style={styles.avatar} />
       <View style={styles.assistantContent}>
         {message.content ? (
           <View
@@ -258,11 +257,6 @@ const styles = StyleSheet.create({
     gap: spacing[2],
   },
   avatar: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
     marginTop: 2,
   },
   assistantContent: {

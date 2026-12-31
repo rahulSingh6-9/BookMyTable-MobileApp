@@ -12,6 +12,8 @@ export interface ThemeColors {
   primary: string;
   primaryForeground: string;
   primaryTint: string;
+  aiBadge: string;
+  aiBadgeRing: string;
   secondary: string;
   secondaryForeground: string;
   muted: string;
@@ -62,6 +64,8 @@ export const lightColors: ThemeColors = {
   primary: '#df2316',
   primaryForeground: '#fbfaf9',
   primaryTint: 'rgba(223, 35, 22, 0.08)',
+  aiBadge: '#741D27',
+  aiBadgeRing: '#C6A36A',
   secondary: '#f0edea',
   secondaryForeground: '#0f1729',
   muted: '#f1f5f9',
@@ -116,6 +120,8 @@ export const darkColors: ThemeColors = {
   primary: '#e93225',
   primaryForeground: '#fbfaf9',
   primaryTint: 'rgba(233, 50, 37, 0.16)',
+  aiBadge: '#741D27',
+  aiBadgeRing: '#C6A36A',
   secondary: '#131d34',
   secondaryForeground: '#fbfaf9',
   muted: '#131d34',

@@ -20,7 +20,6 @@ import {
   RotateCcw,
   Send,
   Settings,
-  Sparkles,
   Square,
   Trash2,
   WifiOff,
@@ -49,6 +48,7 @@ import {
 } from './ai.api';
 import { useAiChatStore } from './aiChatStore';
 import { useVoiceInput, VOICE_LANGUAGE_OPTIONS } from './useVoiceInput';
+import { AiAssistantLogo } from './components/AiAssistantLogo';
 import { ChatMessageBubble } from './components/ChatMessageBubble';
 import {
   AI_ERROR_MESSAGES,
@@ -515,9 +515,7 @@ export function AiChatScreen({ navigation }: Props) {
       <Screen testID="ai-chat-screen">
         {header}
         <View style={styles.centerState} testID="ai-signed-out">
-          <View style={[styles.iconWrap, { backgroundColor: colors.primaryTint }]}>
-            <Sparkles size={32} color={colors.primary} strokeWidth={2} />
-          </View>
+          <AiAssistantLogo size="xl" style={styles.iconWrap} />
           <AppText variant="h3" align="center">
             Sign in to chat with our AI assistant
           </AppText>
@@ -587,9 +585,7 @@ export function AiChatScreen({ navigation }: Props) {
           )}
           ListEmptyComponent={
             <View style={styles.emptyState} testID="ai-empty-state">
-              <View style={[styles.iconWrap, { backgroundColor: colors.primaryTint }]}>
-                <Sparkles size={30} color={colors.primary} strokeWidth={2} />
-              </View>
+              <AiAssistantLogo size="xl" style={styles.iconWrap} />
               <AppText variant="h3" align="center">
                 What are you craving today?
               </AppText>
@@ -969,11 +965,6 @@ const styles = StyleSheet.create({
     marginTop: spacing[2],
   },
   iconWrap: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
     marginBottom: spacing[1],
   },
   promptsWrap: {

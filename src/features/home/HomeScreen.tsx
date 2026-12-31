@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -9,11 +10,11 @@ import {
 } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ArrowRight, Search, Sparkles, UtensilsCrossed } from 'lucide-react-native';
+import { ArrowRight, Search, UtensilsCrossed } from 'lucide-react-native';
 import { getHomepageSections, type HomeSectionsParams } from '@/api/discovery.api';
 import { qk } from '@/api/queryKeys';
 import type { DiscoveryRestaurant, HomeSection } from '@/api/types';
-import { layout, radius, shadows, spacing, useTheme } from '@/theme';
+import { layout, radius, shadows, spacing, useTheme, withAlpha } from '@/theme';
 import { selectLocationLabel, useLocationStore } from '@/stores/locationStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useAuthFlowStore } from '@/stores/authFlowStore';
@@ -30,6 +31,7 @@ import { RestaurantCard } from '@/components/restaurant/RestaurantCard';
 import { LocationChip } from '@/features/location/LocationChip';
 import { LocationPickerSheet } from '@/features/location/LocationPickerSheet';
 import { useToggleFavorite } from '@/features/favorites/useToggleFavorite';
+import { AI_ASSISTANT_LOGO } from '@/features/ai/components/AiAssistantLogo';
 import { POPULAR_CUISINES } from './cuisines';
 
 type Props = NativeStackScreenProps<HomeStackParamList, 'Home'>;
@@ -230,33 +232,6 @@ export function HomeScreen({ navigation }: Props) {
               Search restaurants, cuisines…
             </AppText>
           </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Ask AI dining assistant"
-            onPress={() => navigation.navigate('AiChat')}
-            testID="home-ai-entry"
-            style={({ pressed }) => [
-              styles.aiEntryCard,
-              {
-                backgroundColor: colors.primaryTint,
-                borderColor: colors.border,
-                opacity: pressed ? 0.85 : 1,
-              },
-            ]}>
-            <View style={[styles.aiIconCircle, { backgroundColor: colors.primary }]}>
-              <Sparkles size={16} color={colors.primaryForeground} strokeWidth={2.2} />
-            </View>
-            <View style={styles.flex}>
-              <AppText variant="label" weight="700" color={colors.foreground}>
-                Ask AI Dining Assistant
-              </AppText>
-              <AppText variant="caption" color={colors.mutedForeground} numberOfLines={1}>
-                Get personalized picks &amp; check availability
-              </AppText>
-            </View>
-            <ArrowRight size={16} color={colors.primary} strokeWidth={2.2} />
-          </Pressable>
         </View>
 
         {/* Cuisine quick chips */}
@@ -367,17 +342,22 @@ export function HomeScreen({ navigation }: Props) {
           styles.floatingAiBtn,
           shadows.elevated,
           {
-            backgroundColor: colors.primary,
-            borderColor: 'rgba(251, 250, 249, 0.25)',
+            backgroundColor: colors.aiBadge,
+            borderColor: withAlpha(colors.aiBadgeRing, 0.35),
             transform: [{ scale: pressed ? 0.96 : 1 }],
           },
         ]}>
         <View style={styles.floatingAiIconWrap}>
-          <Sparkles size={18} color={colors.primaryForeground} strokeWidth={2.3} />
+          <Image
+            source={AI_ASSISTANT_LOGO}
+            resizeMode="contain"
+            style={styles.floatingAiLogo}
+            testID="ai-assistant-logo"
+          />
           <View
             style={[
               styles.floatingAiDot,
-              { backgroundColor: colors.accent, borderColor: colors.primary },
+              { backgroundColor: colors.accent, borderColor: colors.aiBadge },
             ]}
           />
         </View>
@@ -417,10 +397,14 @@ const styles = StyleSheet.create({
   },
   floatingAiIconWrap: {
     position: 'relative',
-    width: 22,
-    height: 22,
+    width: 28,
+    height: 28,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  floatingAiLogo: {
+    width: '100%',
+    height: '100%',
   },
   floatingAiDot: {
     position: 'absolute',
@@ -461,23 +445,6 @@ const styles = StyleSheet.create({
   },
   searchText: {
     flex: 1,
-  },
-  aiEntryCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: spacing[3] + 2,
-    paddingVertical: spacing[2] + 2,
-    marginTop: spacing[1],
-  },
-  aiIconCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   cuisineBlock: {
     marginTop: spacing[4],
