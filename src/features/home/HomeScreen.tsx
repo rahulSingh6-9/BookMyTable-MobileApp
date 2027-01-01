@@ -342,7 +342,7 @@ export function HomeScreen({ navigation }: Props) {
           styles.floatingAiBtn,
           shadows.elevated,
           {
-            backgroundColor: colors.aiBadge,
+            backgroundColor: colors.primary,
             borderColor: withAlpha(colors.aiBadgeRing, 0.35),
             transform: [{ scale: pressed ? 0.96 : 1 }],
           },
@@ -357,7 +357,7 @@ export function HomeScreen({ navigation }: Props) {
           <View
             style={[
               styles.floatingAiDot,
-              { backgroundColor: colors.accent, borderColor: colors.aiBadge },
+              { backgroundColor: colors.accent, borderColor: colors.primary },
             ]}
           />
         </View>

@@ -1,13 +1,15 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { OfflineBanner } from '@/components/layout/OfflineBanner';
 import { ToastHost } from '@/components/ui/ToastHost';
 import { FavoritesSync } from '@/features/favorites/FavoritesSync';
 import { AppUpdateHost } from '@/features/appUpdate/AppUpdateHost';
-import { useAppStateRefresh } from '@/hooks/useSessionBootstrap';
+import { SplashOverlay } from '@/features/splash/SplashOverlay';
+import { useAppStateRefresh, useSessionBootstrap } from '@/hooks/useSessionBootstrap';
 import { useSocketConnection } from '@/hooks/useSocketConnection';
 import { RootNavigator } from '@/navigation/RootNavigator';
+import { useAuthStore } from '@/stores/authStore';
 import { useLocationStore } from '@/stores/locationStore';
 import { useTheme } from '@/theme';
 
@@ -19,6 +21,11 @@ import { useTheme } from '@/theme';
  */
 export function AppShell() {
   const { colors } = useTheme();
+  const status = useAuthStore(state => state.status);
+  const bootstrapIssue = useAuthStore(state => state.bootstrapIssue);
+  const { retry, retrying } = useSessionBootstrap();
+  const [showSplash, setShowSplash] = useState(true);
+  const splashReady = status !== 'bootstrapping';
 
   useSocketConnection();
   useAppStateRefresh();
@@ -27,9 +34,13 @@ export function AppShell() {
     void useLocationStore.getState().hydrate();
   }, []);
 
+  const handleSplashFinished = useCallback(() => {
+    setShowSplash(false);
+  }, []);
+
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle={showSplash ? 'light-content' : 'dark-content'} />
       <OfflineBanner />
       <View style={styles.content}>
         <SafeAreaProvider>
@@ -39,6 +50,15 @@ export function AppShell() {
           <ToastHost />
         </SafeAreaProvider>
       </View>
+      {showSplash ? (
+        <SplashOverlay
+          ready={splashReady}
+          issue={bootstrapIssue}
+          retrying={retrying}
+          onRetry={retry}
+          onFinished={handleSplashFinished}
+        />
+      ) : null}
     </View>
   );
 }

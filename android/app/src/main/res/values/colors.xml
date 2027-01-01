@@ -1,0 +1,4 @@
+<resources>
+    <!-- BookMyTable brand red (matches ThemeColors.primary in JavaScript). -->
+    <color name="splash_background">#DF2316</color>
+</resources>

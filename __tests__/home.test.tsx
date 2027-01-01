@@ -183,4 +183,35 @@ describe('HomeScreen', () => {
       expect(useFavoritesStore.getState().ids).toContain('branch-1');
     });
   });
+
+  it('opens the location picker from Choose location and updates location state', async () => {
+    mock.onGet('/discovery/homepage-sections').reply(200, {
+      success: true,
+      data: makeHomeSections(),
+    });
+    mock.onGet('/discovery/cities').reply(200, { success: true, data: ['Bengaluru', 'Pune'] });
+    mock.onGet('/discovery/areas').reply(200, { success: true, data: ['Indiranagar'] });
+
+    const { findByTestId, getByTestId, queryByTestId } = renderHome();
+    await findByTestId('home-card-spice-garden');
+
+    expect(queryByTestId('location-sheet')).toBeNull();
+    fireEvent.press(getByTestId('location-chip'));
+    // Repeated taps should keep a single sheet open without crashing.
+    fireEvent.press(getByTestId('location-chip'));
+    expect(await findByTestId('location-sheet')).toBeTruthy();
+
+    fireEvent.press(await findByTestId('city-Bengaluru'));
+    fireEvent.press(await findByTestId('area-Indiranagar'));
+    fireEvent.press(getByTestId('location-apply'));
+
+    await waitFor(() => {
+      expect(useLocationStore.getState()).toMatchObject({
+        city: 'Bengaluru',
+        area: 'Indiranagar',
+        source: 'manual',
+      });
+    });
+    expect(queryByTestId('location-sheet')).toBeNull();
+  });
 });

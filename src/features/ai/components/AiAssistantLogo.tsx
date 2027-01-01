@@ -25,11 +25,11 @@ export interface AiAssistantLogoProps {
 }
 
 /**
- * Round burgundy brand badge for the transparent AI assistant sparkle logo.
+ * Round brand-red badge for the transparent AI assistant sparkle logo.
  *
- * Ported from the web AiChatWidget so assistant avatars, empty states and
- * launchers share the same ivory/gold artwork and burgundy/gold badge.
- * The floating launcher intentionally renders AI_ASSISTANT_LOGO directly.
+ * Assistant avatars, empty states and launchers share the same ivory/gold
+ * artwork on BookMyTable's primary red. The floating launcher intentionally
+ * renders AI_ASSISTANT_LOGO directly.
  */
 export function AiAssistantLogo({ size = 'md', style }: AiAssistantLogoProps) {
   const { colors } = useTheme();
@@ -45,9 +45,9 @@ export function AiAssistantLogo({ size = 'md', style }: AiAssistantLogoProps) {
           height: diameter,
           borderRadius: diameter / 2,
           padding,
-          backgroundColor: colors.aiBadge,
+          backgroundColor: colors.primary,
           borderColor: withAlpha(colors.aiBadgeRing, 0.55),
-          shadowColor: colors.aiBadge,
+          shadowColor: colors.primary,
         },
         style,
       ]}>

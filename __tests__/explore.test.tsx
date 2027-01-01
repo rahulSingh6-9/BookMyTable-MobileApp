@@ -144,22 +144,91 @@ describe('ExploreScreen — list search', () => {
 
   it('applies filters from the filter sheet and shows the cuisine note in list mode', async () => {
     mock.onGet('/discovery/search').reply(200, searchBody());
-    const { findByTestId, getByTestId, getByText } = renderExplore();
+    const { findByTestId, getByTestId, getByText, queryByTestId } = renderExplore();
     await findByTestId('explore-card-spice-garden');
 
+    expect(queryByTestId('filter-sheet')).toBeNull();
+
+    fireEvent.press(getByTestId('explore-filter-button'));
+    expect(await findByTestId('filter-sheet')).toBeTruthy();
     expect(
       getByText(/Minimum rating, distance and sorting are available in Nearby mode only/),
     ).toBeTruthy();
 
-    fireEvent.press(getByTestId('explore-filter-button'));
-    // Sheet is always mounted in tests; tap the cuisine chip then apply.
     fireEvent.press(getByText('Italian'));
     fireEvent.press(getByTestId('filter-apply'));
 
     await waitFor(() => {
       expect(mock.history.get.some(request => request.params?.cuisine === 'Italian')).toBe(true);
     });
+    expect(queryByTestId('filter-sheet')).toBeNull();
     expect(getByTestId('explore-filter-button')).toBeTruthy();
+  });
+
+  it('does not apply draft filter changes when dismissed without applying, and reset restores default', async () => {
+    mock.onGet('/discovery/search').reply(200, searchBody());
+    const { findByTestId, getByTestId, getByText, getByLabelText, queryByTestId } = renderExplore();
+    await findByTestId('explore-card-spice-garden');
+
+    fireEvent.press(getByTestId('explore-filter-button'));
+    await findByTestId('filter-sheet');
+    fireEvent.press(getByText('Italian'));
+    // Dismiss without applying.
+    fireEvent.press(getByLabelText('Close'));
+    expect(queryByTestId('filter-sheet')).toBeNull();
+    expect(mock.history.get.some(request => request.params?.cuisine === 'Italian')).toBe(false);
+
+    // Apply Italian, then reopen and reset + apply.
+    fireEvent.press(getByTestId('explore-filter-button'));
+    await findByTestId('filter-sheet');
+    fireEvent.press(getByText('Italian'));
+    fireEvent.press(getByTestId('filter-apply'));
+    await waitFor(() => {
+      expect(mock.history.get.some(request => request.params?.cuisine === 'Italian')).toBe(true);
+    });
+
+    fireEvent.press(getByTestId('explore-filter-button'));
+    await findByTestId('filter-sheet');
+    fireEvent.press(getByTestId('filter-reset'));
+    fireEvent.press(getByTestId('filter-apply'));
+    await waitFor(() => {
+      // Unfiltered query key is served from React Query cache (staleTime 60s),
+      // so verify active-filter UI resets immediately.
+      expect(getByTestId('explore-filter-button').props.accessibilityLabel).toBe('Filters');
+    });
+  });
+
+  it('opens the shared location sheet from Change and updates Explore listing', async () => {
+    mock.onGet('/discovery/search').reply(200, searchBody());
+    mock.onGet('/discovery/cities').reply(200, { success: true, data: ['Bengaluru', 'Mumbai'] });
+    mock.onGet('/discovery/areas').reply(200, { success: true, data: ['Bandra'] });
+
+    const { findByTestId, getByTestId, queryByTestId } = renderExplore();
+    await findByTestId('explore-card-spice-garden');
+
+    expect(queryByTestId('location-sheet')).toBeNull();
+    fireEvent.press(getByTestId('explore-change-location'));
+    expect(await findByTestId('location-sheet')).toBeTruthy();
+
+    fireEvent.press(await findByTestId('city-Mumbai'));
+    fireEvent.press(await findByTestId('area-Bandra'));
+    fireEvent.press(getByTestId('location-apply'));
+
+    await waitFor(() => {
+      expect(useLocationStore.getState()).toMatchObject({
+        city: 'Mumbai',
+        area: 'Bandra',
+        source: 'manual',
+      });
+    });
+    await waitFor(() => {
+      expect(
+        mock.history.get.some(
+          request => request.url === '/discovery/search' && request.params?.city === 'Mumbai' && request.params?.area === 'Bandra',
+        ),
+      ).toBe(true);
+    });
+    expect(queryByTestId('location-sheet')).toBeNull();
   });
 
   it('shows and reuses recent searches from storage', async () => {
